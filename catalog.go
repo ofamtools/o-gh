@@ -121,6 +121,9 @@ func (t *Tool) newRuntime(targets bool) error {
 	if err := r.AddNounAlias(ochazuke.NounAlias{Alias: "signals", Noun: signalNoun}); err != nil {
 		return err
 	}
+	if err := loadDefaultBindings(r); err != nil {
+		return err
+	}
 	return ocli.DeclarePage(r, prsPage())
 }
 

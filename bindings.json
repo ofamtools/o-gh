@@ -1,0 +1,25 @@
+// o-gh's hidden default rows from the run-3 key picker (ochazuke bindings, JSONC). A user's bindings.json overrides them.
+{
+  "bindings": [
+    {"context": "pr/normal", "bindings": [
+      {"key": "d a", "action": "pr.archive", "hidden": true},
+      {"key": "d D", "action": "pr.delete", "hidden": true},
+      {"key": "r", "action": "pr.edit", "hidden": true},
+      {"key": "M", "action": "pr.get", "hidden": true},
+      {"key": "U", "action": "pr.history", "hidden": true},
+      {"key": "b", "action": "pr.ignored", "hidden": true},
+      {"key": "m", "action": "pr.list", "hidden": true},
+      {"key": "c", "action": "pr.mine", "hidden": true},
+      {"key": "o", "action": "pr.oncall", "hidden": true},
+      {"key": "e", "action": "pr.open-files", "hidden": true},
+      {"key": "f", "action": "pr.open-search", "hidden": true},
+      {"key": "F", "action": "pr.refresh", "hidden": true},
+      {"key": "p", "action": "pr.reviews", "hidden": true},
+      {"key": "*", "action": "pr.set", "hidden": true},
+      {"key": "s", "action": "pr.unignore", "hidden": true},
+      {"key": "t", "action": "pr.watched", "hidden": true},
+      {"key": "E", "action": "pr.yank", "hidden": true},
+      {"key": "u", "action": "pr.yank-branch", "hidden": true}
+    ]}
+  ]
+}

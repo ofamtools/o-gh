@@ -29,7 +29,7 @@ func newState() State {
 	return st
 }
 
-func TestRules(t *testing.T) {
+func TestCollectionRules(t *testing.T) {
 	p := fixturePoll(t)
 	timer, menu, bump := p.Mine[0], p.Mine[1], p.Reviews[1]
 	for _, c := range []struct {

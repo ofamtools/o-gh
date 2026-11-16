@@ -2,8 +2,6 @@
 {
   "bindings": [
     {"context": "pr/normal", "bindings": [
-      {"key": "d a", "action": "pr.archive", "hidden": true},
-      {"key": "d D", "action": "pr.delete", "hidden": true},
       {"key": "r", "action": "pr.edit", "hidden": true},
       {"key": "M", "action": "pr.get", "hidden": true},
       {"key": "U", "action": "pr.history", "hidden": true},

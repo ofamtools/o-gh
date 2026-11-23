@@ -23,7 +23,7 @@ func kindsOf(sigs []Signal) []string {
 
 func setting(t *testing.T, tool *Tool, name string, v any) {
 	t.Helper()
-	if err := tool.r.Settings().Set(name, v); err != nil {
+	if err := tool.setSetting(name, v); err != nil {
 		t.Fatal(err)
 	}
 }

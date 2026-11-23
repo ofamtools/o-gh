@@ -179,11 +179,19 @@ func testTool(t *testing.T) (*Tool, *fakeGH, *inboxLog, *bytes.Buffer) {
 	t.Setenv("O_GH_DATA", "")
 	gh, inbox := newFakeGH(t), &inboxLog{fail: map[string]bool{}}
 	out := &bytes.Buffer{}
-	tool := &Tool{store: Store{Dir: t.TempDir()}, gh: gh.run, inbox: inbox.push, archive: inbox.archive, sleep: func(context.Context, time.Duration) {}, now: func() time.Time { return fixtureNow },
-		opener: func(context.Context, string) error { return nil }, clip: func(string) error { return nil },
-		Stdin: strings.NewReader(""), Stdout: out, Stderr: &bytes.Buffer{}}
-	if err := tool.newRuntime(true); err != nil {
-		t.Fatal(err)
+	tool := &Tool{
+		appCfg:  AppConfig{Settings: mustDefaultSettings()},
+		store:   Store{Dir: t.TempDir()},
+		gh:      gh.run,
+		inbox:   inbox.push,
+		archive: inbox.archive,
+		sleep:   func(context.Context, time.Duration) {},
+		now:     func() time.Time { return fixtureNow },
+		opener:  func(context.Context, string) error { return nil },
+		clip:    func(string) error { return nil },
+		Stdin:   strings.NewReader(""),
+		Stdout:  out,
+		Stderr:  &bytes.Buffer{},
 	}
 	return tool, gh, inbox, out
 }

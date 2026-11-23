@@ -9,19 +9,26 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	ocli "ofam.dev/ochazuke/cli"
 )
 
-// A PR row: id pr/OWNER/REPO#N (what --target takes), label "KEY title",
-// the item as its record, and one cell per prColumns column.
+// prColumns are the table column titles for a PR row.
+var prColumns = []string{"PR", "Title", "Author", "CI", "Review", "Updated"}
 
-func prRow(it Item, now time.Time) ocli.Row {
-	// The row's record fills the detail pane; the body is read with pr.show.
-	it.Body = ""
-	return ocli.Row{Noun: prNoun, ID: rowIDPfx + it.Key, Label: it.Key + " " + it.Title, Data: it, Cells: prCells(it, now)}
+// PRRow is one formatted PR table row.
+type PRRow struct {
+	Noun  string
+	ID    string
+	Label string
+	Data  Item
+	Cells []string
 }
 
+func prRow(it Item, now time.Time) PRRow {
+	it.Body = ""
+	return PRRow{Noun: prNoun, ID: rowIDPfx + it.Key, Label: it.Key + " " + it.Title, Data: it, Cells: prCells(it, now)}
+}
+
+// prCells formats one PR item into table columns: PR, Title, Author, CI, Review, Updated.
 func prCells(it Item, now time.Time) []string {
 	title := it.Title
 	if it.Draft {
@@ -98,8 +105,7 @@ func age(now time.Time, at string) string {
 	return fmt.Sprintf("%dw", int(d.Hours()/24/7))
 }
 
-// openURL opens an http(s) URL with $O_GH_OPEN, else open or xdg-open
-// (matomeru-old's openURL).
+// openURL opens an http(s) URL with $O_GH_OPEN, else open or xdg-open.
 func openURL(ctx context.Context, url string) error {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return fmt.Errorf("refusing to open a non-http URL: %q", url)
@@ -124,7 +130,7 @@ func openURL(ctx context.Context, url string) error {
 }
 
 // copyToClipboard writes text to the clipboard ($O_GH_CLIPBOARD, else
-// pbcopy, wl-copy, xclip or xsel), as o-md does.
+// pbcopy, wl-copy, xclip or xsel).
 func copyToClipboard(text string) error {
 	var argv []string
 	if cmd := os.Getenv("O_GH_CLIPBOARD"); cmd != "" {

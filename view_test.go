@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"ofam.dev/ochazuke"
 )
 
 func viewOf(t *testing.T, url string) string {
@@ -16,15 +14,11 @@ func viewOf(t *testing.T, url string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tool.viewPR(context.Background(), cfg(t, tool), k, nil)
+	out, err := tool.viewPR(context.Background(), cfg(t, tool), k)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, ok := out.(string)
-	if !ok {
-		t.Fatalf("pr.show answered %T, want text", out)
-	}
-	return s
+	return out
 }
 
 func wantAll(t *testing.T, got string, parts ...string) {
@@ -73,23 +67,19 @@ func TestViewUnknownFields(t *testing.T) {
 }
 
 func TestViewDeclared(t *testing.T) {
-	tool, _, _, _ := testTool(t)
-	op, ok := tool.r.Operations.Find(ochazuke.Key(prNoun + ".show"))
-	if !ok {
-		t.Fatal("pr.show is not declared")
+	found := false
+	for _, sp := range commandSpecs() {
+		if sp.ID == "pr.show" {
+			found = true
+			break
+		}
 	}
-	if op.Result != ochazuke.ResultMarkdown {
-		t.Fatalf("pr.show result %q, want markdown", op.Result)
+	if !found {
+		t.Fatal("pr.show is not declared in commandSpecs")
 	}
-	doc, err := catalogDoc(tool)
+	b, err := json.Marshal(buildManifest())
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := ocliJSON(doc)
-	wantAll(t, b, `"show"`, `"markdown"`)
-}
-
-func ocliJSON(v any) (string, error) {
-	b, err := json.Marshal(v)
-	return string(b), err
+	wantAll(t, string(b), `"gh.pr"`, `"pr.show"`)
 }

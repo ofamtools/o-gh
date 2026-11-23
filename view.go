@@ -4,23 +4,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"ofam.dev/ochazuke"
 )
 
-// pr.show: the PR as Markdown to read, where pr.get answers the record.
-// The verb declares MarkdownResult, so the palette, mtm's page and the
-// viewer open it as a document; the CLI prints the text as it is.
-
-func (t *Tool) viewPR(ctx context.Context, cfg Config, k PRKey, _ ochazuke.Arguments) (any, error) {
+// viewPR fetches full PR detail and formats it as Markdown.
+func (t *Tool) viewPR(ctx context.Context, cfg Config, k PRKey) (string, error) {
 	it, err := t.item(ctx, cfg, k)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	return viewText(it), nil
 }
 
-// viewText is the readable view of one PR item.
+// viewText is the readable Markdown view of one PR item.
 func viewText(it Item) string {
 	var b strings.Builder
 	title := it.Title

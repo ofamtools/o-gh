@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Deps: ochazuke v1.31.0 and oden v1.1.0 (from v1.0.0). The help window's binding filter no longer reads `Binding.Hidden` (removed in ochazuke v1.26). New `TestHelpWindowMoves` opens `?` and checks `j` and `G` scroll it.
+- Fixed: `Version` is a `var` set by `-ldflags "-X main.Version=..."`, defaulting to the build's module version or VCS revision, not the constant `0.2.0`.
+
 ## v0.4.0
 
 - Changed: requires ochazuke v0.133.0 and oden v0.5.1. The lexicon word list is merged with ochazuke's; `namecheck` gains a reviewed row for the signal kind `closed` (data, not a verb). The `pr` noun already has the scaffold (dynamic list, show, get, edit-less record; the standard verbs the library adds). A direct run from a pane records its pane and session through the library's `MTM_*` actor reading; o-gh reads no host environment of its own.

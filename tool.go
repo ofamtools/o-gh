@@ -21,9 +21,6 @@ import (
 	"ofam.dev/ochazuke/ui"
 )
 
-// Version is o-gh's application version.
-const Version = "0.2.0"
-
 // Namespace is the singular namespace o-gh declares.
 const Namespace = "gh"
 

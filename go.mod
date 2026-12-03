@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	charm.land/bubbletea/v2 v2.1.0
 	github.com/charmbracelet/x/ansi v0.11.9
-	ofam.dev/ochazuke v1.0.0
-	ofam.dev/oden v1.0.0
+	ofam.dev/ochazuke v1.31.0
+	ofam.dev/oden v1.1.0
 )
 
 require (

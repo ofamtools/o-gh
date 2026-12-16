@@ -37,7 +37,7 @@ func TestParsePollFixture(t *testing.T) {
 		NodeID: "PR_mine1", Key: "tea-shop/kitchen#12", URL: urlTimer, Repo: "tea-shop/kitchen", Number: 12,
 		Title: "Add the rice cooker timer", Body: "Adds a timer to the cooker.\n\n- starts at lid close\n- beeps when done", Author: "miso", Status: "OPEN", Mergeable: "MERGEABLE", ReviewDecision: "REVIEW_REQUIRED",
 		Created: "2026-10-20T09:00:00Z", Updated: "2026-10-27T10:00:00Z", Head: "timer", Base: "main", HeadSHA: "aaa111",
-		Labels: []string{"feature"}, Comments: 2, Requested: []string{"nori", "team:cooks"},
+		Labels: []string{"feature"}, Comments: 2, Requested: []string{"nori", "team:cooks"}, RequestedTeams: []string{"tea-shop/cooks"},
 		Reviews: []Review{{ID: "nori:COMMENTED:0", Who: "nori", Status: "COMMENTED"}}, Rollup: "FAILURE",
 		Checks: []Check{
 			{Name: "test", Status: "pass", URL: "https://ci.example/test"},

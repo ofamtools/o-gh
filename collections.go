@@ -228,10 +228,22 @@ type Collections map[string][]Item
 func classify(p Poll, st State, rs Rules) Collections {
 	out := Collections{Mine: {}, Reviews: {}, OncallReviews: {}, Watched: {}, Ignored: {}}
 	seen := map[string]*Item{}
+	direct := map[string]bool{}
+	for _, pr := range p.Direct {
+		direct[pr.URL] = true
+	}
+	for _, prs := range [][]PR{p.Mine, p.Reviews, p.Oncall, p.Watched} {
+		for _, pr := range prs {
+			if p.Viewer != "" && slices.ContainsFunc(pr.Requested, func(login string) bool { return strings.EqualFold(login, p.Viewer) }) {
+				direct[pr.URL] = true
+			}
+		}
+	}
 	var order []string
 	add := func(pr PR, in string, stale bool) {
 		it, ok := seen[pr.URL]
 		if !ok {
+			pr.DirectReviewRequested = pr.DirectReviewRequested || direct[pr.URL]
 			it = &Item{PR: pr, CI: rs.CI(pr), Stale: stale}
 			seen[pr.URL] = it
 			order = append(order, pr.URL)
@@ -245,6 +257,9 @@ func classify(p Poll, st State, rs Rules) Collections {
 		add(pr, Mine, false)
 	}
 	for _, pr := range p.Reviews {
+		add(pr, Reviews, false)
+	}
+	for _, pr := range p.Direct {
 		add(pr, Reviews, false)
 	}
 	for _, pr := range p.Oncall {

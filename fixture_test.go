@@ -31,14 +31,16 @@ func readFixture(t *testing.T) []byte {
 }
 
 type fakeGH struct {
-	mu      sync.Mutex
-	nodes   map[string]map[string]any // by URL
-	mine    []string                  // URLs the mine search answers
-	reviews []string
-	oncall  []string // URLs the on-call search answers
-	calls   int
-	bodies  []string
-	fail    error
+	mu            sync.Mutex
+	nodes         map[string]map[string]any // by URL
+	mine          []string                  // URLs the mine search answers
+	reviews       []string
+	direct        []string
+	identityCalls int
+	oncall        []string // URLs the on-call search answers
+	calls         int
+	bodies        []string
+	fail          error
 }
 
 func newFakeGH(t *testing.T) *fakeGH {
@@ -85,6 +87,13 @@ var aliasRE = regexp.MustCompile(`w(\d+): repository\(owner: "([^"]+)", name: "(
 func (f *fakeGH) run(_ context.Context, stdin []byte, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.Join(args, " ") == "api user --jq .login" {
+		f.identityCalls++
+		return []byte("miso\n"), nil
+	}
+	if len(args) > 1 && strings.HasPrefix(args[1], "/orgs/") {
+		return []byte("[[]]"), nil
+	}
 	f.calls++
 	f.bodies = append(f.bodies, string(stdin))
 	if f.fail != nil {
@@ -113,6 +122,9 @@ func (f *fakeGH) run(_ context.Context, stdin []byte, args ...string) ([]byte, e
 	}
 	if strings.Contains(body.Query, "reviews: search") {
 		data["reviews"] = search(f.reviews)
+	}
+	if strings.Contains(body.Query, "direct: search") {
+		data["direct"] = search(f.direct)
 	}
 	if strings.Contains(body.Query, "oncall: search") {
 		data["oncall"] = search(f.oncall)

@@ -28,6 +28,8 @@ const (
 
 // Query is what one poll asks for.
 type Query struct {
+	Username      string  `json:"username,omitempty"`
+	Direct        string  `json:"direct,omitempty"`
 	Mine, Reviews string  // the search queries; "" leaves that search out
 	Oncall        string  // the on-call review search; "" off call or unset
 	Limit         int     // rows per search
@@ -58,7 +60,7 @@ const fragHead = `id number title url isDraft state updatedAt
   author { login }
   repository { nameWithOwner }`
 
-const requestedReviewer = `requestedReviewer { ... on User { login } ... on Team { slug } }`
+const requestedReviewer = `requestedReviewer { ... on User { login } ... on Team { slug organization { login } } }`
 
 // fragment is the "pr" fragment for k; contexts says whether to select the
 // individual checks (the rollup state is always selected).
@@ -66,21 +68,23 @@ func fragment(k frag, contexts bool) string {
 	var b strings.Builder
 	b.WriteString("fragment pr on PullRequest {\n  " + fragHead + "\n")
 	if k == fragRequest {
+		b.WriteString("  reviewDecision mergeable\n")
 		b.WriteString("  reviewRequests(first: 20) { nodes { " + requestedReviewer + " } }\n")
 		b.WriteString("  commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }\n}")
 		return b.String()
 	}
 	b.WriteString("  reviewDecision mergeable createdAt headRefName baseRefName\n")
+	b.WriteString("  latestOpinionatedReviews(first: 100) { nodes { author { login } state } }\n")
 	if k == fragDetail {
 		b.WriteString("  body\n")
 	}
 	b.WriteString("  labels(first: 10) { nodes { name } }\n")
 	b.WriteString("  comments(last: 1) { totalCount nodes { author { login } } }\n")
 	if k == fragDetail {
-		b.WriteString("  reviewRequests(first: 20) { nodes { " + requestedReviewer + " } }\n")
-		b.WriteString("  reviews(last: 30) { nodes { id author { login } state } }\n")
+		b.WriteString("  reviewRequests(first: 100) { nodes { " + requestedReviewer + " } }\n")
+		b.WriteString("  reviews(last: 100) { nodes { id author { login } state } }\n")
 	} else {
-		b.WriteString("  reviewRequests(first: 10) { nodes { " + requestedReviewer + " } }\n")
+		b.WriteString("  reviewRequests(first: 100) { nodes { " + requestedReviewer + " } }\n")
 		b.WriteString("  reviews(last: 10) { nodes { id author { login } state } }\n")
 	}
 	b.WriteString("  commits(last: 1) { nodes { commit { oid statusCheckRollup { state")
@@ -113,6 +117,9 @@ func parts(q Query) []part {
 	}
 	if q.Reviews != "" {
 		ps = append(ps, part{name: "reviews", alias: "reviews", search: q.Reviews, frag: fragRequest})
+	}
+	if q.Direct != "" && q.Direct != q.Reviews {
+		ps = append(ps, part{name: "direct", alias: "direct", search: q.Direct, frag: fragRequest})
 	}
 	if q.Oncall != "" {
 		ps = append(ps, part{name: "oncall", alias: "oncall", search: q.Oncall, frag: fragRequest})
@@ -252,6 +259,8 @@ func request(ctx context.Context, run Runner, q Query, pt part, keys []PRKey, si
 		sub.Mine = pt.search
 	case "reviews":
 		sub.Reviews = pt.search
+	case "direct":
+		sub.Direct = pt.search
 	case "oncall":
 		sub.Oncall = pt.search
 	}
@@ -340,6 +349,7 @@ func mergePolls(p, o Poll, now time.Time) Poll {
 	p.Mine = append(p.Mine, o.Mine...)
 	p.Reviews = append(p.Reviews, o.Reviews...)
 	p.Oncall = append(p.Oncall, o.Oncall...)
+	p.Direct = append(p.Direct, o.Direct...)
 	p.Watched = append(p.Watched, o.Watched...)
 	p.MineTotal += o.MineTotal
 	p.ReviewsTotal += o.ReviewsTotal
@@ -399,6 +409,12 @@ func pollWith(ctx context.Context, run Runner, sleep Sleeper, q Query, now time.
 	if nfail > 0 && nfail == total {
 		return Poll{}, fmt.Errorf("%s", out.failures())
 	}
+	if q.Username != "" {
+		out.Viewer = q.Username
+	}
+	if q.Direct != "" && q.Direct == q.Reviews {
+		out.Direct = out.Reviews
+	}
 	return out, nil
 }
 
@@ -412,6 +428,8 @@ func fillFailed(p *Poll, old Poll) []PartFailure {
 			p.Mine, p.MineTotal = old.Mine, old.MineTotal
 		case f.Part == "reviews":
 			p.Reviews, p.ReviewsTotal = old.Reviews, old.ReviewsTotal
+		case f.Part == "direct":
+			p.Direct = old.Direct
 		case f.Part == "oncall":
 			p.Oncall, p.OncallTotal = old.Oncall, old.OncallTotal
 		case len(f.Keys) > 0:

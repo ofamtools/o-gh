@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ const (
 
 // Settings keys (~/.config/o-gh/settings.json).
 const (
+	setUsername     = "github.username"
 	setMine         = "pr.mine-query"
 	setReviews      = "pr.reviews-query"
 	setLimit        = "pr.limit"
@@ -49,23 +51,16 @@ const (
 	defaultReviews = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
 )
 
-var defaultSettings = map[string]any{
-	setMine:         defaultMine,
-	setReviews:      defaultReviews,
-	setLimit:        defaultLimit,
-	setIgnore:       []string{},
-	setIgnoreChecks: []string{},
-	setSignals:      allKinds(),
-	setOncallMode:   OncallAuto,
-	setOncallStart:  "",
-	setOncallWeeks:  1,
-	setOncallQuery:  "",
-	setMaxAge:       "60s",
-	"matchMode":     "substring",
-	"detailRatio":   0.52,
-	"stackWidth":    110,
-	"view.detail":   true,
-}
+//go:embed settings.json
+var defaultSettingsData []byte
+
+var defaultSettings = func() map[string]any {
+	var defaults map[string]any
+	if err := json.Unmarshal(defaultSettingsData, &defaults); err != nil {
+		panic(fmt.Errorf("o-gh default settings: %w", err))
+	}
+	return defaults
+}()
 
 // AppConfig holds optional user config loaded from $XDG_CONFIG_HOME/o-gh.
 type AppConfig struct {
@@ -299,9 +294,10 @@ func (t *Tool) config() Config {
 	}
 	c := Config{
 		Query: Query{
-			Mine:    t.stringSetting(setMine, defaultMine),
-			Reviews: t.stringSetting(setReviews, defaultReviews),
-			Limit:   t.intSetting(setLimit, defaultLimit),
+			Username: strings.TrimSpace(t.stringSetting(setUsername, "")),
+			Mine:     t.stringSetting(setMine, defaultMine),
+			Reviews:  t.stringSetting(setReviews, defaultReviews),
+			Limit:    t.intSetting(setLimit, defaultLimit),
 		},
 		MaxAge:      t.durationSetting(setMaxAge, 60*time.Second),
 		Rules:       parseRules(t.stringsSetting(setIgnore, nil), t.stringsSetting(setIgnoreChecks, nil)),
@@ -348,6 +344,10 @@ type cachedPoll struct {
 // every watched PR; else a new poll, saved. fresh always polls. The poll
 // runs holding the lock, so pages loading their lists at once poll once.
 func (t *Tool) current(ctx context.Context, cfg Config, fresh bool) (Poll, State, error) {
+	return t.currentPoll(ctx, cfg, fresh, true)
+}
+
+func (t *Tool) currentPoll(ctx context.Context, cfg Config, fresh, persist bool) (Poll, State, error) {
 	var p Poll
 	var st State
 	err := t.store.locked(func() error {
@@ -368,7 +368,7 @@ func (t *Tool) current(ctx context.Context, cfg Config, fresh bool) (Poll, State
 		if !fresh {
 			var c cachedPoll
 			if ok, _ := t.store.read(pollFile, &c); ok && t.now().Sub(c.Poll.At) < cfg.MaxAge &&
-				c.Query.Mine == q.Mine && c.Query.Reviews == q.Reviews && c.Query.Oncall == q.Oncall && c.Query.Limit == q.Limit && covers(c.Poll.Asked, q.Watched) {
+				c.Query.Username == q.Username && c.Query.Mine == q.Mine && c.Query.Reviews == q.Reviews && c.Query.Oncall == q.Oncall && c.Query.Limit == q.Limit && covers(c.Poll.Asked, q.Watched) {
 				p = c.Poll
 				return nil
 			}
@@ -391,6 +391,9 @@ func (t *Tool) current(ctx context.Context, cfg Config, fresh bool) (Poll, State
 			}
 			return nil
 		}
+		if !persist {
+			return nil
+		}
 		return t.store.write(pollFile, cachedPoll{Query: q, Poll: p})
 	})
 	return p, st, err
@@ -401,6 +404,24 @@ func (t *Tool) poll(ctx context.Context, q Query) (Poll, error) {
 	sleep := t.sleep
 	if sleep == nil {
 		sleep = realSleep
+	}
+	if q.Mine != "" || q.Reviews != "" || q.Oncall != "" {
+		if q.Username == "" {
+			out, err := t.gh(ctx, nil, "api", "user", "--jq", ".login")
+			if err != nil {
+				return Poll{}, fmt.Errorf("resolve GitHub username: %w", err)
+			}
+			q.Username = strings.TrimSpace(string(out))
+			if q.Username == "" {
+				return Poll{}, errors.New("gh api user returned no login")
+			}
+		}
+		q.Mine = expandMe(q.Mine, q.Username)
+		q.Reviews = expandMe(q.Reviews, q.Username)
+		q.Oncall = expandMe(q.Oncall, q.Username)
+		if q.Reviews != "" {
+			q.Direct = userReviewQuery(q.Reviews, q.Username)
+		}
 	}
 	return pollWith(ctx, t.gh, sleep, q, t.now())
 }
@@ -443,7 +464,9 @@ func (t *Tool) collect(ctx context.Context, cfg Config, fresh bool) (Collections
 	if err != nil {
 		return nil, Poll{}, err
 	}
-	return classify(p, st, cfg.Rules), p, nil
+	c := classify(p, st, cfg.Rules)
+	t.enrichMine(ctx, c, p.Viewer, true)
+	return c, p, nil
 }
 
 // allItems merges all collections into a deduplicated, sorted slice.
@@ -519,6 +542,9 @@ func (t *Tool) item(ctx context.Context, cfg Config, k PRKey) (Item, error) {
 	}
 	pr := p.Watched[0]
 	if have {
+		pr.DirectReviewRequested = base.DirectReviewRequested
+		pr.IdealReviewer, pr.RecommendedReviewers, pr.ReviewerError = base.IdealReviewer, base.RecommendedReviewers, base.ReviewerError
+		pr.ReviewerCandidates = base.ReviewerCandidates
 		base.PR, base.CI = pr, cfg.Rules.CI(pr)
 		return base, nil
 	}
@@ -538,7 +564,7 @@ func (t *Tool) item(ctx context.Context, cfg Config, k PRKey) (Item, error) {
 func (t *Tool) known(k PRKey) PR {
 	var c cachedPoll
 	if ok, _ := t.store.read(pollFile, &c); ok {
-		for _, list := range [][]PR{c.Poll.Mine, c.Poll.Reviews, c.Poll.Oncall, c.Poll.Watched} {
+		for _, list := range [][]PR{c.Poll.Mine, c.Poll.Reviews, c.Poll.Direct, c.Poll.Oncall, c.Poll.Watched} {
 			for _, pr := range list {
 				if pr.URL == k.URL() {
 					return pr

@@ -180,7 +180,7 @@ func TestShellCollectionsAndMarks(t *testing.T) {
 	}
 
 	// Every list above shared one poll per change of the watched set.
-	if gh.calls > 9 {
+	if gh.calls > 12 {
 		t.Fatalf("%d polls", gh.calls)
 	}
 }

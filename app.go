@@ -1046,7 +1046,13 @@ func fixtureRunner() (Runner, error) {
 		}
 	}
 	aliasRE := regexp.MustCompile(`w(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)`)
-	return func(_ context.Context, stdin []byte, _ ...string) ([]byte, error) {
+	return func(_ context.Context, stdin []byte, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "api user --jq .login" {
+			return []byte("miso\n"), nil
+		}
+		if len(args) > 1 && strings.HasPrefix(args[1], "/orgs/") {
+			return []byte("[[]]"), nil
+		}
 		var body struct {
 			Query string `json:"query"`
 		}
@@ -1066,6 +1072,9 @@ func fixtureRunner() (Runner, error) {
 		}
 		if strings.Contains(body.Query, "reviews: search") {
 			data["reviews"] = buildSearch(reviewURLs)
+		}
+		if strings.Contains(body.Query, "direct: search") {
+			data["direct"] = buildSearch(nil)
 		}
 		if strings.Contains(body.Query, "oncall: search") {
 			data["oncall"] = buildSearch(nil)

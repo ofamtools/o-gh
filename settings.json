@@ -1,0 +1,18 @@
+{
+  "github.username": "",
+  "pr.mine-query": "is:pr is:open author:@me archived:false sort:updated-desc",
+  "pr.reviews-query": "is:pr is:open review-requested:@me archived:false sort:updated-desc",
+  "pr.limit": 25,
+  "pr.ignore": [],
+  "pr.ignore-checks": [],
+  "pr.signals": ["review-requested", "oncall-review-requested", "ci", "review", "comment", "conflicts", "merged", "closed", "status"],
+  "oncall.mode": "auto",
+  "oncall.start": "",
+  "oncall.weeks": 1,
+  "oncall.review-query": "",
+  "poll.max-age": "60s",
+  "matchMode": "substring",
+  "detailRatio": 0.52,
+  "stackWidth": 110,
+  "view.detail": true
+}

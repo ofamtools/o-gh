@@ -44,6 +44,9 @@ o gh pr checkout [DIR] --target PR      # gh pr checkout, after a confirm (--yes
 o gh pr send-to-inbox [WHY] --target PR
 o gh pr refresh                         # poll now; the counts
 o gh pr open-search [--collection mine|reviews|oncall]  # the collection's search on github.com
+o gh mine --json                        # authored PRs with reviewer suggestions
+o gh reviews --direct --json            # individual requests for github.username
+o gh reviewers <PR> [--json]            # ranked reviewers and recommended team coverage
 o gh signals [--dry-run]                # what changed on your PRs and new review requests, to the mtm inbox
 o gh settings list|set|reset            # the settings below
 o gh catalog                            # the nouns, verbs and page, for mtm
@@ -85,6 +88,20 @@ A PR can be in Mine and Watched at once. An ignored PR is in Ignored only and se
 
 `pr.ignore-checks` lists check names (globs) that CI leaves out, for optional or flaky checks. A PR's CI is `fail` when a counted check failed, else `pending` while one runs, else `pass`; with no checks it is the rollup's state, or `none`.
 
+### Reviewer suggestions
+
+`o gh reviewers PR --json` returns `idealReviewer`, `recommendedSet`, and
+`candidates`. Candidates cover pending team requests and exclude the PR author
+and people whose latest opinionated review approved it. Ranking uses the number
+of covered teams, then login. The recommended set repeatedly picks the reviewer
+covering the most remaining teams. If an eligible candidate cannot cover a
+pending team, the recommendation covers the teams that can be covered.
+
+Mine attaches `idealReviewer`, `recommendedReviewers`, and ranked `candidates` to open, non-draft
+authored PRs awaiting team review. Team memberships and public profile data are
+cached in `reviewers.json` for 24 hours. Names and emails use the profile data
+GitHub returns. A failed lookup is reported on the Mine record.
+
 ### Signals
 
 `o gh signals` polls once, compares with the last run and sends each new item to the mtm inbox:
@@ -94,9 +111,17 @@ A PR can be in Mine and Watched at once. An ignored PR is in Ignored only and se
 - **ci**: a PR in Mine or Watched whose CI became `fail` or `pass` (a change to `pending` is not a signal).
 - **review**, **comment**: on a PR in Mine or Watched, a review by someone else (approved, changes requested), or a comment (a review that only comments, or the comment count rising). Your own are not signals.
 - **conflicts**: a tracked PR became conflicting.
+- **status**: a tracked PR reopened, changed draft readiness or review decision, or changed mergeability without entering a conflict.
 - **merged**, **closed**: a tracked PR left the open state. The merge drops it from the `is:open` searches, so each run also fetches, by number, the PRs the last run saw open.
 
 The first run records the PR states only (CI, reviews, comments, mergeable, state): nothing already there is a signal, and a PR first seen in a later run is recorded the same way. A `signals.json` from an older o-gh is read the same way. `pr.signals` lists the kinds to send (default all, empty means all); a kind left out is still recorded, so adding it later replays nothing. A search that fails to answer is a failed run: it exits non-zero with the reason and keeps the last run.
+
+The JSON output wraps the events in `signals` for `mtm-next signal.ingest`.
+Events carry `source: "github"`, a canonical `eventKind`, an occurrence
+`externalId`, and current and previous PR status with `changeSummary`.
+For review requests, `directReviewRequested` is true when the configured user
+was explicitly requested. A PR already waiting on a team generates a new event
+if the user is individually requested later.
 
 Each one runs
 
@@ -120,6 +145,7 @@ The lists read one cached poll (`poll.max-age`, default 60s); a watch the cached
 
 | Setting | Default |
 |---|---|
+| `github.username` | current `gh api user --jq .login` login |
 | `pr.mine-query` | `is:pr is:open author:@me archived:false sort:updated-desc` |
 | `pr.reviews-query` | `is:pr is:open review-requested:@me archived:false sort:updated-desc` (`user-review-requested:@me` leaves out team requests) |
 | `pr.limit` | 25 PRs per search (1-100) |
@@ -129,7 +155,9 @@ The lists read one cached poll (`poll.max-age`, default 60s); a watch the cached
 | `oncall.review-query` | empty (no on-call search) |
 | `poll.max-age` | `60s` |
 
-Settings live in `~/.config/o-gh/settings.json` (`$XDG_CONFIG_HOME`). The data directory (`$O_GH_DATA`, else `$XDG_DATA_HOME/o-gh`, else `~/.local/share/o-gh`) holds `state.json` (watched, ignored, unignored), `poll.json` (the last poll) and `signals.json` (the last signals run: review requests, CI, and each tracked PR's state). `$O_GH_GH` names another gh, `$O_GH_OPEN` the URL opener and `$O_GH_CLIPBOARD` the clipboard command.
+Search qualifiers using `@me` resolve to `github.username`.
+
+Settings live in `~/.config/o-gh/settings.json` (`$XDG_CONFIG_HOME`). The data directory (`$O_GH_DATA`, else `$XDG_DATA_HOME/o-gh`, else `~/.local/share/o-gh`) holds `state.json` (watched, ignored, unignored), `poll.json` (the last poll) and `signals.json` (the last signals run: review requests, CI, and each tracked PR's state), and `reviewers.json` (team members and reviewer profiles). `$O_GH_GH` names another gh, `$O_GH_OPEN` the URL opener and `$O_GH_CLIPBOARD` the clipboard command.
 
 ## The PRs page
 

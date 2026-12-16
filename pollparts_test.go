@@ -59,12 +59,12 @@ func TestPollIsSeparateSlimRequests(t *testing.T) {
 			}
 		case strings.Contains(doc, "reviews: search"), strings.Contains(doc, "oncall: search"):
 			reviews++
-			for _, bad := range []string{"contexts(", "body", "comments(", "reviews(last", "mergeable", "labels("} {
+			for _, bad := range []string{"contexts(", "body", "comments(", "reviews(last", "labels("} {
 				if strings.Contains(doc, bad) {
 					t.Fatalf("a review-request request selects %q:\n%s", bad, doc)
 				}
 			}
-			for _, want := range []string{"reviewRequests(first: 20)", "statusCheckRollup { state }", "isDraft", "updatedAt"} {
+			for _, want := range []string{"reviewRequests(first: 20)", "statusCheckRollup { state }", "isDraft", "updatedAt", "reviewDecision mergeable"} {
 				if !strings.Contains(doc, want) {
 					t.Fatalf("a review-request request lacks %q:\n%s", want, doc)
 				}

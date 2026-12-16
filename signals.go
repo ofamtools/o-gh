@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -47,11 +48,26 @@ import (
 
 // Signal is one inbox item.
 type Signal struct {
-	Kind  string `json:"kind"`
-	URL   string `json:"url"`
-	Key   string `json:"key"` // the PR: owner/name#number
-	Title string `json:"title"`
-	Why   string `json:"why"`
+	Source                string              `json:"source"`
+	EventKind             string              `json:"eventKind"`
+	ExternalID            string              `json:"externalId"`
+	Repo                  string              `json:"repo"`
+	Author                string              `json:"author"`
+	Status                string              `json:"status"`
+	PreviousStatus        string              `json:"previousStatus"`
+	ChangeSummary         string              `json:"changeSummary"`
+	DirectReviewRequested bool                `json:"directReviewRequested"`
+	Checks                []Check             `json:"checks"`
+	ReviewDecision        string              `json:"reviewDecision"`
+	Mergeable             string              `json:"mergeable"`
+	IdealReviewer         *IdealReviewer      `json:"idealReviewer"`
+	RecommendedReviewers  []ReviewerCandidate `json:"recommendedReviewers"`
+	OccurredAt            time.Time           `json:"occurredAt"`
+	Kind                  string              `json:"kind"`
+	URL                   string              `json:"url"`
+	Key                   string              `json:"key"` // the PR: owner/name#number
+	Title                 string              `json:"title"`
+	Why                   string              `json:"why"`
 	// Event names the change within the PR (a head SHA and state, a review
 	// id, a comment count): with Kind and Key it is the inbox item's key.
 	Event string `json:"event,omitempty"`
@@ -77,11 +93,12 @@ const (
 	kindMerged    = "merged"
 	kindClosed    = "closed"
 	kindConflicts = "conflicts"
+	kindStatus    = "status"
 )
 
 // allKinds are the signal kinds, in the order pr.signals lists them.
 func allKinds() []string {
-	return []string{kindReview, kindOncall, kindCI, kindPRReview, kindComment, kindConflicts, kindMerged, kindClosed}
+	return []string{kindReview, kindOncall, kindCI, kindPRReview, kindComment, kindConflicts, kindMerged, kindClosed, kindStatus}
 }
 
 // signalKindsProblem names the first pr.signals entry that is no kind.
@@ -131,29 +148,41 @@ func ciWhy(ci string) string {
 // snapshot (nil for none) and answers the signals and the snapshot to keep
 // when every signal is delivered.
 func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time) ([]Signal, Snapshot) {
-	next := Snapshot{At: at.UTC(), Reviews: []string{}, CI: map[string]string{}, Oncall: []string{}, PRs: map[string]PRState{}}
-	var out []Signal
-	emit := func(s Signal) {
-		if o.sends(s.Kind) {
-			out = append(out, s)
+	next := Snapshot{At: at.UTC(), Sequence: 1, Reviews: []string{}, DirectReviews: []string{}, CI: map[string]string{}, Oncall: []string{}, PRs: map[string]PRState{}, Retry: map[string]signalOccurrence{}}
+	if prev != nil {
+		next.Sequence = prev.Sequence + 1
+		if len(p.Failed) > 0 {
+			maps.Copy(next.Retry, prev.Retry)
 		}
 	}
-	if p.hasFailed("reviews") && prev != nil {
+	var out []Signal
+	emit := func(s Signal, pr PR, previous PRState) {
+		if o.sends(s.Kind) {
+			out = append(out, signalDetails(s, pr, previous, prev, next))
+		}
+	}
+	reviewSearchFailed := p.hasFailed("reviews") || p.hasFailed("direct")
+	if reviewSearchFailed && prev != nil {
 		next.Reviews = append(next.Reviews, prev.Reviews...) // not read: keep what the last run knew
+		next.DirectReviews = append(next.DirectReviews, prev.DirectReviews...)
 	}
 	for _, it := range c[Reviews] {
-		if p.hasFailed("reviews") || openOnly(it.PR) {
+		if reviewSearchFailed || openOnly(it.PR) {
 			continue
 		}
 		next.Reviews = append(next.Reviews, it.URL)
-		if prev != nil && slices.Contains(prev.Reviews, it.URL) {
+		if it.DirectReviewRequested {
+			next.DirectReviews = append(next.DirectReviews, it.URL)
+		}
+		if prev != nil && slices.Contains(prev.Reviews, it.URL) &&
+			(!it.DirectReviewRequested || prev.DirectReviews == nil || slices.Contains(prev.DirectReviews, it.URL)) {
 			continue
 		}
 		why := "review requested" + ciWhy(it.CI) + ": " + it.Key + " " + it.Title
 		if it.Author != "" {
 			why += " (by " + it.Author + ")"
 		}
-		emit(Signal{Kind: kindReview, URL: it.URL, Key: it.Key, Title: it.Title, Why: why, Event: o.Viewer})
+		emit(Signal{Kind: kindReview, URL: it.URL, Key: it.Key, Title: it.Title, Why: why, Event: o.Viewer}, it.PR, previousPR(prev, it.URL))
 	}
 	if o.Oncall && p.hasFailed("oncall") && prev != nil {
 		next.Oncall = append(next.Oncall, prev.Oncall...)
@@ -171,7 +200,7 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 			if it.Author != "" {
 				why += " (by " + it.Author + ")"
 			}
-			emit(Signal{Kind: kindOncall, URL: it.URL, Key: it.Key, Title: it.Title, Why: why, Event: "oncall"})
+			emit(Signal{Kind: kindOncall, URL: it.URL, Key: it.Key, Title: it.Title, Why: why, Event: "oncall"}, it.PR, previousPR(prev, it.URL))
 		}
 	}
 
@@ -197,7 +226,7 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 		}
 	}
 	read := map[string]PR{}
-	for _, list := range [][]PR{p.Mine, p.Reviews, p.Oncall, p.Watched} {
+	for _, list := range [][]PR{p.Mine, p.Reviews, p.Direct, p.Oncall, p.Watched} {
 		for _, pr := range list {
 			if _, ok := read[pr.URL]; !ok {
 				read[pr.URL] = pr
@@ -251,7 +280,7 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 		vanished := !slices.ContainsFunc(c[Mine], func(i Item) bool { return i.URL == url }) &&
 			!slices.ContainsFunc(c[Watched], func(i Item) bool { return i.URL == url }) &&
 			!slices.ContainsFunc(c[Ignored], func(i Item) bool { return i.URL == url })
-		cur := PRState{Status: pr.Status, Comments: pr.Comments, Mergeable: pr.Mergeable, Ignored: t.ignored}
+		cur := PRState{Status: pr.Status, Draft: &pr.Draft, Comments: pr.Comments, Mergeable: pr.Mergeable, ReviewDecision: pr.ReviewDecision, Ignored: t.ignored}
 		if cur.Mergeable == "UNKNOWN" || cur.Mergeable == "" {
 			cur.Mergeable = ps.Mergeable
 		}
@@ -267,9 +296,9 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 			// tracking it.
 			if !t.ignored && !ps.Ignored {
 				if pr.Status == "MERGED" {
-					emit(mk(kindMerged, "merged", ""))
+					emit(mk(kindMerged, "merged", ""), pr, ps)
 				} else {
-					emit(mk(kindClosed, "closed without merging", ""))
+					emit(mk(kindClosed, "closed without merging", ""), pr, ps)
 				}
 			}
 			continue
@@ -283,7 +312,7 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 					why = "CI passed: " + pr.Key + " " + pr.Title
 				}
 				emit(Signal{Kind: kindCI, URL: url, Key: pr.Key, Title: pr.Title, Why: why,
-					Event: shortSHA(pr.HeadSHA) + "/" + t.ci, From: old, To: t.ci})
+					Event: shortSHA(pr.HeadSHA) + "/" + t.ci, From: old, To: t.ci}, pr, ps)
 			}
 		}
 		next.PRs[url] = cur
@@ -291,7 +320,7 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 			continue // a baseline: what is there now is not new
 		}
 		if pr.Mergeable == "CONFLICTING" && ps.Mergeable != "CONFLICTING" {
-			emit(mk(kindConflicts, "merge conflicts", shortSHA(pr.HeadSHA)))
+			emit(mk(kindConflicts, "merge conflicts", shortSHA(pr.HeadSHA)), pr, ps)
 		}
 		for _, r := range pr.Reviews {
 			kind, ok := reviewStates[r.Status]
@@ -299,21 +328,29 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 				continue
 			}
 			what := map[string]string{"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "COMMENTED": "review comment"}[r.Status]
-			emit(mk(kind, what+" by "+r.Who, "review:"+r.ID))
+			emit(mk(kind, what+" by "+r.Who, "review:"+r.ID), pr, ps)
 		}
 		if pr.Comments > ps.Comments && pr.LastCommentBy != o.Viewer {
 			why := "new comment"
 			if pr.LastCommentBy != "" {
 				why += " by " + pr.LastCommentBy
 			}
-			emit(mk(kindComment, why, fmt.Sprintf("count:%d", pr.Comments)))
+			emit(mk(kindComment, why, fmt.Sprintf("count:%d", pr.Comments)), pr, ps)
+		}
+		if !left {
+			delta := statusChanges(ps, cur, pr.Mergeable != "CONFLICTING")
+			if len(delta) > 0 {
+				s := mk(kindStatus, "status changed", "")
+				s.ChangeSummary = strings.Join(delta, "; ")
+				emit(s, pr, ps)
+			}
 		}
 		if left {
 			// Merged or closed but still listed (watched): signal once.
 			if pr.Status == "MERGED" {
-				emit(mk(kindMerged, "merged", ""))
+				emit(mk(kindMerged, "merged", ""), pr, ps)
 			} else {
-				emit(mk(kindClosed, "closed without merging", ""))
+				emit(mk(kindClosed, "closed without merging", ""), pr, ps)
 			}
 		}
 	}
@@ -323,8 +360,18 @@ func diffSignals(prev *Snapshot, c Collections, p Poll, o diffOpts, at time.Time
 // unsent takes a signal that was not delivered out of the snapshot, so
 // the next run sends it again.
 func unsent(next *Snapshot, prev *Snapshot, s Signal) {
+	if s.ExternalID != "" {
+		if next.Retry == nil {
+			next.Retry = make(map[string]signalOccurrence)
+		}
+		next.Retry[retryKey(s)] = signalOccurrence{ID: s.ExternalID, At: s.OccurredAt}
+	}
 	switch s.Kind {
 	case kindReview:
+		next.DirectReviews = slices.DeleteFunc(next.DirectReviews, func(u string) bool { return u == s.URL })
+		if prev != nil && slices.Contains(prev.Reviews, s.URL) {
+			return
+		}
 		next.Reviews = slices.DeleteFunc(next.Reviews, func(u string) bool { return u == s.URL })
 		return
 	case kindOncall:
@@ -353,6 +400,14 @@ func unsent(next *Snapshot, prev *Snapshot, s Signal) {
 		next.PRs[s.URL] = was // tracked again, so the next run sees it leave
 		if state, ok := prev.CI[s.URL]; ok {
 			next.CI[s.URL] = state
+		}
+	case kindStatus:
+		if ok {
+			now.Status, now.Draft, now.ReviewDecision = was.Status, was.Draft, was.ReviewDecision
+			if s.Mergeable != "CONFLICTING" {
+				now.Mergeable = was.Mergeable
+			}
+			next.PRs[s.URL] = now
 		}
 	case kindConflicts:
 		if ok {
@@ -474,11 +529,12 @@ func (t *Tool) runSignals(ctx context.Context, cfg Config, dry bool) (SignalRun,
 	if cfg.Problem != "" {
 		return SignalRun{}, errors.New(cfg.Problem)
 	}
-	p, st, err := t.current(ctx, cfg, true)
+	p, st, err := t.currentPoll(ctx, cfg, true, !dry)
 	if err != nil {
 		return SignalRun{}, err
 	}
 	c := classify(p, st, cfg.Rules)
+	t.enrichMine(ctx, c, p.Viewer, !dry)
 	var prev *Snapshot
 	var snap Snapshot
 	if ok, err := t.store.read(signalsFile, &snap); err != nil {
@@ -508,7 +564,7 @@ func (t *Tool) runSignals(ctx context.Context, cfg Config, dry bool) (SignalRun,
 	// stops asking for attention: its action item is archived (by key).
 	cands := slices.Clone(p.Closing)
 	if prev != nil {
-		for _, list := range [][]PR{p.Mine, p.Reviews, p.Oncall, p.Watched} {
+		for _, list := range [][]PR{p.Mine, p.Reviews, p.Direct, p.Oncall, p.Watched} {
 			for _, pr := range list {
 				if slices.Contains(prev.Reviews, pr.URL) || slices.Contains(prev.Oncall, pr.URL) {
 					cands = append(cands, pr)
@@ -548,6 +604,7 @@ func (t *Tool) runSignals(ctx context.Context, cfg Config, dry bool) (SignalRun,
 			unsent(&next, prev, s)
 			continue
 		}
+		delete(next.Retry, retryKey(s))
 		run.Sent++
 	}
 	if err := t.store.locked(func() error { return t.store.write(signalsFile, next) }); err != nil {

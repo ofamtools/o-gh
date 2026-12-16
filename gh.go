@@ -57,6 +57,7 @@ func ghRunner(bin string) Runner {
 // Poll is one poll's answer.
 type Poll struct {
 	At           time.Time `json:"at"`
+	Direct       []PR      `json:"direct,omitempty"`
 	Viewer       string    `json:"viewer"`
 	Mine         []PR      `json:"mine"`
 	Reviews      []PR      `json:"reviews"`
@@ -81,30 +82,37 @@ type Poll struct {
 
 // PR is one pull request as the poll read it.
 type PR struct {
-	NodeID         string   `json:"node_id"`
-	Key            string   `json:"key"` // owner/name#number
-	URL            string   `json:"url"`
-	Repo           string   `json:"repo"`
-	Number         int      `json:"number"`
-	Title          string   `json:"title"`
-	Body           string   `json:"body,omitempty"`
-	Author         string   `json:"author"`
-	Draft          bool     `json:"draft"`
-	Status         string   `json:"status"` // OPEN, CLOSED, MERGED
-	Mergeable      string   `json:"mergeable,omitempty"`
-	ReviewDecision string   `json:"review_decision,omitempty"`
-	Created        string   `json:"created_at,omitempty"`
-	Updated        string   `json:"updated_at,omitempty"`
-	Head           string   `json:"head,omitempty"`
-	Base           string   `json:"base,omitempty"`
-	HeadSHA        string   `json:"head_sha,omitempty"`
-	Labels         []string `json:"labels,omitempty"`
-	Comments       int      `json:"comments"`
-	LastCommentBy  string   `json:"last_comment_by,omitempty"`
-	Requested      []string `json:"requested,omitempty"` // logins and team slugs
-	Reviews        []Review `json:"review_list,omitempty"`
-	Rollup         string   `json:"rollup,omitempty"` // statusCheckRollup.state
-	Checks         []Check  `json:"checks,omitempty"`
+	DirectReviewRequested bool                `json:"directReviewRequested"`
+	ApprovedReviewers     []string            `json:"approvedReviewers,omitempty"`
+	RequestedTeams        []string            `json:"requestedTeams,omitempty"`
+	IdealReviewer         *IdealReviewer      `json:"idealReviewer,omitempty"`
+	ReviewerCandidates    []ReviewerCandidate `json:"candidates,omitempty"`
+	RecommendedReviewers  []ReviewerCandidate `json:"recommendedReviewers,omitempty"`
+	ReviewerError         string              `json:"reviewerError,omitempty"`
+	NodeID                string              `json:"node_id"`
+	Key                   string              `json:"key"` // owner/name#number
+	URL                   string              `json:"url"`
+	Repo                  string              `json:"repo"`
+	Number                int                 `json:"number"`
+	Title                 string              `json:"title"`
+	Body                  string              `json:"body,omitempty"`
+	Author                string              `json:"author"`
+	Draft                 bool                `json:"draft"`
+	Status                string              `json:"status"` // OPEN, CLOSED, MERGED
+	Mergeable             string              `json:"mergeable,omitempty"`
+	ReviewDecision        string              `json:"review_decision,omitempty"`
+	Created               string              `json:"created_at,omitempty"`
+	Updated               string              `json:"updated_at,omitempty"`
+	Head                  string              `json:"head,omitempty"`
+	Base                  string              `json:"base,omitempty"`
+	HeadSHA               string              `json:"head_sha,omitempty"`
+	Labels                []string            `json:"labels,omitempty"`
+	Comments              int                 `json:"comments"`
+	LastCommentBy         string              `json:"last_comment_by,omitempty"`
+	Requested             []string            `json:"requested,omitempty"` // logins and team slugs
+	Reviews               []Review            `json:"review_list,omitempty"`
+	Rollup                string              `json:"rollup,omitempty"` // statusCheckRollup.state
+	Checks                []Check             `json:"checks,omitempty"`
 }
 
 // Check is one CI check or status context; Status is pass, fail, pending,
@@ -159,11 +167,22 @@ type node struct {
 	ReviewRequests struct {
 		Nodes []struct {
 			RequestedReviewer *struct {
-				Login string `json:"login"`
-				Slug  string `json:"slug"`
+				Login        string `json:"login"`
+				Slug         string `json:"slug"`
+				Organization struct {
+					Login string `json:"login"`
+				} `json:"organization"`
 			} `json:"requestedReviewer"`
 		} `json:"nodes"`
 	} `json:"reviewRequests"`
+	LatestOpinionatedReviews struct {
+		Nodes []struct {
+			Author *struct {
+				Login string `json:"login"`
+			} `json:"author"`
+			State string `json:"state"`
+		} `json:"nodes"`
+	} `json:"latestOpinionatedReviews"`
 	Reviews struct {
 		Nodes []struct {
 			ID     string `json:"id"`
@@ -252,7 +271,7 @@ func parsePoll(out []byte, q Query, now time.Time) (Poll, error) {
 	// A search that was asked for and did not answer is a failed read, not
 	// an empty list: an empty one would drop every PR it held from the
 	// snapshot and signal them all again when it came back.
-	for name, asked := range map[string]bool{"mine": q.Mine != "", "reviews": q.Reviews != "", "oncall": q.Oncall != ""} {
+	for name, asked := range map[string]bool{"mine": q.Mine != "", "reviews": q.Reviews != "", "direct": q.Direct != "", "oncall": q.Oncall != ""} {
 		if raw, ok := reply.Data[name]; asked && (!ok || string(raw) == "null") {
 			msg := "the " + name + " search did not answer"
 			if len(p.Errors) > 0 {
@@ -266,6 +285,9 @@ func parsePoll(out []byte, q Query, now time.Time) (Poll, error) {
 		return Poll{}, err
 	}
 	if p.Reviews, p.ReviewsTotal, err = readSearch("reviews"); err != nil {
+		return Poll{}, err
+	}
+	if p.Direct, _, err = readSearch("direct"); err != nil {
 		return Poll{}, err
 	}
 	if p.Oncall, p.OncallTotal, err = readSearch("oncall"); err != nil {
@@ -320,10 +342,22 @@ func (n *node) pr() PR {
 			who := r.Login
 			if who == "" && r.Slug != "" {
 				who = "team:" + r.Slug
+				org := r.Organization.Login
+				if org == "" {
+					org, _, _ = strings.Cut(pr.Repo, "/")
+				}
+				if org != "" {
+					pr.RequestedTeams = append(pr.RequestedTeams, org+"/"+r.Slug)
+				}
 			}
 			if who != "" {
 				pr.Requested = append(pr.Requested, who)
 			}
+		}
+	}
+	for _, r := range n.LatestOpinionatedReviews.Nodes {
+		if r.State == "APPROVED" && r.Author != nil {
+			pr.ApprovedReviewers = append(pr.ApprovedReviewers, r.Author.Login)
 		}
 	}
 	for _, r := range n.Reviews.Nodes {

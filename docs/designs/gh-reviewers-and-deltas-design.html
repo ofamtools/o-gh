@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>o-gh reviewers and status deltas</title>
+<style>
+body{margin:2rem auto;max-width:58rem;padding:0 1rem;background:#14131b;color:#ece9f4;font:16px system-ui}
+a,code{color:#b5d0ff} b{color:#c5f5cf} em{color:#fec28f} section{padding:1rem;margin:1rem 0;background:#242232;border-radius:.5rem}
+td,th{padding:.45rem;text-align:left} mark{background:#ffe28f} input{margin-right:1rem}.badge{font-size:.75em;color:#87eabb}
+</style>
+<h1>o-gh reviewers and status deltas</h1>
+<nav aria-label="Symbol index"><h2>Symbol index</h2><ul>
+<li><code>tool.go</code><ul><li><b>Tool</b><ul><li><code>current</code></li><li><a href="#identity">poll</a></li></ul></li></ul></li>
+<li><code>reviewers.go</code><ul><li><b>ReviewerCandidate</b><ul><li><code>Login</code>, <code>Name</code>, <code>Email</code>, <code>TeamsCovered</code></li></ul></li><li><a href="#rank">rankReviewers</a></li><li><a href="#lookup">reviewer lookup</a></li></ul></li>
+<li><code>signals.go</code><ul><li><b>Signal</b><ul><li><code>ExternalID</code>, <code>ChangeSummary</code>, <code>DirectReviewRequested</code></li></ul></li><li><a href="#delta">diffSignals</a></li></ul></li>
+<li><code>prompt_cli.go</code><ul><li><a href="#cli">prompt commands</a></li></ul></li>
+</ul></nav>
+<label>Filter <input id="filter" type="search"></label><label>Highlight <input id="highlight" type="search"></label><label><input id="boundary" type="checkbox">Cross-boundary only</label>
+<section id="identity" data-cross><h2><code>Tool.poll</code> <span class="badge">CROSS-SUBSYSTEM</span></h2><p>Resolve the configured login or read the authenticated login through gh. Expand the search's <code>@me</code> and use the user-review-requested qualifier for individual review membership. Preserve combined and on-call review collection semantics.</p><p><b>Calls</b> <em>CROSS-SUBSYSTEM</em> gh runner. <em>INTERNAL</em> independent poll parts and membership projection.</p></section>
+<section id="lookup" data-cross><h2>Reviewer lookup <span class="badge">CROSS-SUBSYSTEM</span></h2><p>Read pending GitHub teams and already-submitted approvals. Store team members and public profiles for 24 hours in the data directory. Reuse the store lock and atomic write. Missing public names or emails stay empty.</p><p><b>Calls</b> <em>CROSS-SUBSYSTEM</em> gh runner. <em>CROSS-TYPE</em> Store read and write. <em>INTERNAL</em> candidate ranking.</p></section>
+<section id="rank"><h2><code>rankReviewers</code> <span class="badge">PURE</span></h2><p>Order eligible candidates by coverage count and login. Repeatedly pick the candidate with the highest uncovered-team coverage until no further team can be covered.</p><p><b>Calls</b> <em>INTERNAL</em> sort and set operations.</p></section>
+<section id="delta"><h2><code>diffSignals</code> <span class="badge">PURE</span></h2><p>Project the PR and its previous snapshot into signal.ingest fields. Keep existing inbox keys and per-event retry behavior. Track individual review membership so a team request followed by a direct request is actionable.</p><p><b>Calls</b> <em>INTERNAL</em> snapshot comparison and signal construction.</p></section>
+<section id="cli" data-cross><h2>Prompt commands <span class="badge">CROSS-TYPE</span></h2><p>Top-level Mine and Reviews use the same collections and item data. The reviewer command accepts a PR URL or repository-qualified number.</p><p><b>Calls</b> <em>CROSS-TYPE</em> Tool collection and reviewer methods. <em>CROSS-SUBSYSTEM</em> oden output.</p></section>
+<h2>Boundary crossings matrix</h2>
+<table><thead><tr><th>Caller</th><th>Boundary</th><th>Result</th></tr></thead><tbody>
+<tr><td>Poll</td><td>GitHub CLI</td><td>PR snapshots</td></tr><tr><td>Reviewer lookup</td><td>GitHub CLI</td><td>Team memberships</td></tr><tr><td>Reviewer lookup</td><td>Store</td><td>TTL cache</td></tr><tr><td>Signals CLI</td><td>Matomeru</td><td>Inbox and ingest JSON</td></tr>
+</tbody></table>
+<pre class="mermaid">
+flowchart LR
+  GitHub -->|gh| Poll
+  Poll --> Collections
+  GitHub -->|team members| ReviewerLookup
+  ReviewerLookup <--> Cache
+  ReviewerLookup --> Collections
+  Collections --> Prompts
+  Collections --> Delta
+  Snapshot --> Delta
+  Delta --> Ingest
+</pre>
+<script type="module">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs'
+mermaid.initialize({startOnLoad:true,theme:'dark'})
+</script>
+<script>
+const cards = [...document.querySelectorAll('section')]
+const filter = document.getElementById('filter')
+const highlight = document.getElementById('highlight')
+const boundary = document.getElementById('boundary')
+function render() {
+  for (const card of cards) {
+    const text = card.textContent.toLowerCase()
+    card.hidden = !text.includes(filter.value.toLowerCase()) || (boundary.checked && !card.hasAttribute('data-cross'))
+    const matched = highlight.value && text.includes(highlight.value.toLowerCase())
+    card.style.outline = matched ? '2px solid #ffe28f' : ''
+  }
+}
+for (const control of [filter, highlight, boundary]) control.addEventListener('input', render)
+</script>
+</html>

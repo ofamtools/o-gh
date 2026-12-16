@@ -152,7 +152,10 @@ func (s Store) read(name string, v any) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := json.Unmarshal(migrateStatus(b), v); err != nil {
+	if name == pollFile || name == signalsFile {
+		b = migrateStatus(b)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
 		return false, fmt.Errorf("%s: %w", s.path(name), err)
 	}
 	return true, nil
@@ -254,20 +257,25 @@ func (s Store) Change(edit func(*State) error) (State, error) {
 // last knew of each tracked PR. A snapshot from an older o-gh has no
 // Oncall or PRs: they are read as a baseline (recorded, nothing signalled).
 type Snapshot struct {
-	At      time.Time          `json:"at"`
-	Reviews []string           `json:"reviews"`
-	CI      map[string]string  `json:"ci"`
-	Oncall  []string           `json:"oncall,omitempty"`
-	PRs     map[string]PRState `json:"prs,omitempty"`
+	Sequence      uint64                      `json:"sequence,omitempty"`
+	DirectReviews []string                    `json:"directReviews"`
+	Retry         map[string]signalOccurrence `json:"retry,omitempty"`
+	At            time.Time                   `json:"at"`
+	Reviews       []string                    `json:"reviews"`
+	CI            map[string]string           `json:"ci"`
+	Oncall        []string                    `json:"oncall,omitempty"`
+	PRs           map[string]PRState          `json:"prs,omitempty"`
 }
 
 // PRState is what the last run knew of one tracked PR (by URL): enough to
 // tell a new review, a new comment, a merge or a conflict from what was
 // already there.
 type PRState struct {
-	Status    string   `json:"status"` // OPEN, CLOSED, MERGED
-	Comments  int      `json:"comments"`
-	Mergeable string   `json:"mergeable,omitempty"`
-	Reviews   []string `json:"reviews,omitempty"` // review ids seen
-	Ignored   bool     `json:"ignored,omitempty"`
+	Draft          *bool    `json:"draft,omitempty"`
+	ReviewDecision string   `json:"reviewDecision,omitempty"`
+	Status         string   `json:"status"` // OPEN, CLOSED, MERGED
+	Comments       int      `json:"comments"`
+	Mergeable      string   `json:"mergeable,omitempty"`
+	Reviews        []string `json:"reviews,omitempty"` // review ids seen
+	Ignored        bool     `json:"ignored,omitempty"`
 }

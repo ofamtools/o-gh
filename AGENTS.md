@@ -29,7 +29,7 @@ Keep planning work in the family planning workspace, separate from this reposito
 
 ## Invariants
 
-- Read only against GitHub: every gh call is `api graphql` (a query) except `pr checkout`. Watched and ignored state is o-gh's own.
+- Read only against GitHub: gh API calls are GraphQL queries or REST reads for the authenticated login and team members. `pr checkout` acts locally. Watched and ignored state is o-gh's own.
 - Record first: `watch`, `ignore` and `send-to-inbox` work on a PR o-gh has never read (by URL); its row shows what was recorded until a poll answers it.
 - What a person said about one PR beats a rule: watch and unignore override `pr.ignore`; watch and ignore exclude each other.
 - A signal that fails to send stays for the next run; `--dry-run` writes nothing.
